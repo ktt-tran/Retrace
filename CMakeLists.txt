@@ -13,9 +13,12 @@ option(VERITAS_REQUIRE_SQLCIPHER "Fail configuration if SQLCipher is not found" 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Test)
 find_package(assimp CONFIG REQUIRED)
 
-# ---- SQLCipher (vcpkg: unofficial-sqlcipher, Linux: pkg-config sqlcipher) ----
+# ---- SQLCipher (vcpkg: sqlcipher::sqlcipher, Linux: pkg-config sqlcipher) ----
+find_package(sqlcipher CONFIG QUIET)
 find_package(unofficial-sqlcipher CONFIG QUIET)
-if(unofficial-sqlcipher_FOUND)
+if(TARGET sqlcipher::sqlcipher)
+    set(VERITAS_SQL_LIB sqlcipher::sqlcipher)
+elseif(TARGET unofficial::sqlcipher::sqlcipher)
     set(VERITAS_SQL_LIB unofficial::sqlcipher::sqlcipher)
 else()
     find_package(PkgConfig QUIET)
