@@ -13,9 +13,12 @@ option(VERITAS_REQUIRE_SQLCIPHER "Fail configuration if SQLCipher is not found" 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Test)
 find_package(assimp CONFIG REQUIRED)
 
-# ---- SQLCipher (vcpkg: unofficial-sqlcipher, Linux: pkg-config sqlcipher) ----
+# ---- SQLCipher (vcpkg: sqlcipher::sqlcipher, Linux: pkg-config sqlcipher) ----
+find_package(sqlcipher CONFIG QUIET)
 find_package(unofficial-sqlcipher CONFIG QUIET)
-if(unofficial-sqlcipher_FOUND)
+if(TARGET sqlcipher::sqlcipher)
+    set(VERITAS_SQL_LIB sqlcipher::sqlcipher)
+elseif(TARGET unofficial::sqlcipher::sqlcipher)
     set(VERITAS_SQL_LIB unofficial::sqlcipher::sqlcipher)
 else()
     find_package(PkgConfig QUIET)
@@ -92,6 +95,7 @@ if(VERITAS_BUILD_APP)
     install(TARGETS Veritas3D RUNTIME DESTINATION .)
     install(DIRECTORY worker/ DESTINATION worker PATTERN "__pycache__" EXCLUDE PATTERN "tests" EXCLUDE)
     if(WIN32)
+        install(FILES $<TARGET_RUNTIME_DLLS:Veritas3D> DESTINATION .)
         # Bundle Qt DLLs/plugins into the install tree: cmake --install build --prefix dist
         find_program(WINDEPLOYQT windeployqt HINTS ${Qt6_DIR}/../../../bin ${Qt6_DIR}/../../../tools/Qt6/bin)
         if(WINDEPLOYQT)
