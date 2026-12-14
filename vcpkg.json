@@ -1,0 +1,10 @@
+{
+  "name": "veritas3d",
+  "version-string": "0.1.0",
+  "description": "Forensic scene reconstruction and behavioral simulation suite",
+  "dependencies": [
+    { "name": "qtbase", "default-features": false, "features": ["widgets", "gui", "opengl"] },
+    "sqlcipher",
+    "assimp"
+  ]
+}

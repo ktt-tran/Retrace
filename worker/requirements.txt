@@ -1,0 +1,9 @@
+# Core (required)
+numpy>=1.26
+trimesh>=4.0
+# Optional: faster/better collision-mesh decimation
+fast-simplification>=0.1.7
+# Optional: local LLM narrative parsing (falls back to the rule-based parser)
+# llama-cpp-python>=0.2.80
+# Tests
+pytest>=8.0
