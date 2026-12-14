@@ -43,6 +43,9 @@ python -m pytest worker/tests            # 11 worker tests
 Veritas3D --demo-case ./demo-cases        # TRAINING case, passphrase: demo-passphrase
 # headless automation used for the screenshots/report in docs/:
 Veritas3D --demo-case ./demo --time 14 --camera top --screenshot top.png --report dossier.pdf --quit
+# training setup: one hidden clue, a rubric, a hypothesis branch and a graded student
+Veritas3D --demo-case ./demo --training-demo --camera top --report training.pdf
+Veritas3D --demo-case ./demo --training-demo --student "Jordan Lee"   # see the scene as that student
 ```
 
 The demo builds a metric 6 × 8 m furnished room (with a 203.2 cm doorway for calibration practice),
@@ -70,6 +73,26 @@ witness statement into the vault, and runs the narrative parser to create two ac
 9. **Export PDF Dossier…**: summary, perspective view, top-down floor plan, markers, measurements, actors,
    timeline log and the SHA-256 chain-of-custody table (hashes recomputed at export).
 
+### Training mode (PRD §1.2)
+
+In a TRAINING case the **Training** dock (tabbed with Properties) holds the instructor tools:
+
+- **Hidden clues**: select a placard and *Hide selected marker as clue* (optional hint and points). Students
+  never see it; each clue adds a "Find" criterion to the rubric.
+- **Hypothesis branches**: the base timeline is shared; *New branch…* creates an alternative timeline (copied
+  from the current one) and new keyframes go into the selected branch. A branch can be marked as the
+  instructor's *reference solution*.
+- **Rubric**: clue criteria (a student marker within 30 cm), *+ Selected measurement* (the student reproduces a
+  reference ruler/trajectory within an endpoint tolerance) and *+ Manual* criteria scored by hand.
+- **Export student package…** writes a new `.vcase` encrypted with a student passphrase. It holds the evidence,
+  scene, visible markers and measurements, actors and non-reference branches, and the clue count and hints in
+  the case description. Clues, the rubric, reference branches and the instructor's audit log are left out.
+- The student opens the package; everything they place goes into their own **annotation layer**.
+- **Import submission…** copies the student's layer back; pick the student to see the automatic grade,
+  double-click manual criteria to score them, and their markers are overlaid in the viewport. The PDF dossier
+  gets a *Training Assessment* section with every student's score.
+- *Preview as student…* shows the case exactly as a student would see it.
+
 Viewport: right-drag orbit/look, middle-drag pan, wheel zoom, `F` frame, WASD/QE in Free-Fly (Shift = fast),
 `Space` play/pause, `,` / `.` step 0.1 s, `Esc` back to Select.
 
@@ -81,7 +104,8 @@ src/viewport/    CollisionWorld (BVH ray casts), SceneLoader (Assimp), CameraCon
                  ViewportWidget (OpenGL 3.3 renderer + HUD)
 src/forensics/   ScaleCalibrator, EvidencePinTool, MeasurementTool, TrajectoryTool
 src/simulation/  TimelineEngine, ActorManager, AnimationSystem (procedural rig + two-bone IK), NavMeshRouter
-src/ui/          MainWindow, EvidenceDock, PropertiesDock, TimelineDock, ReconstructionDialog, ReportExporter
+src/training/    TrainingManager (annotation layers, hypotheses, hidden clues, rubric, grading, student packages)
+src/ui/          MainWindow, EvidenceDock, PropertiesDock, TimelineDock, TrainingDock, ReconstructionDialog, ReportExporter
 worker/          worker_server.py (JSON-RPC 2.0 over stdio), photogrammetry.py, statement_parser.py
 tests/           QtTest suites; worker/tests: pytest
 ```
@@ -112,7 +136,7 @@ otherwise the deterministic rule-based parser is used.
 | FR-09 actors, FR-10 timeline/keyframes/paths/IK, FR-11 Actor POV | Done (procedural mannequin, grid A* paths) |
 | FR-12 narrative → timeline | Done (rule-based; optional local LLM) |
 | FR-13 PDF dossier | Done |
-| Training mode packaging (hidden clues, branching hypotheses, student layers, rubrics) | Not yet (mode flag and relaxed locks only) |
+| Training mode packaging (hidden clues, branching hypotheses, student layers, rubrics) | Done (student package export, submission import, auto + manual grading, PDF assessment) |
 | Video thumbnails, RAW decoding, shadows | Not yet |
 
 ### Stack deviations from the PRD (deliberate for the MVP)

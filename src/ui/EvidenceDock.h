@@ -23,6 +23,8 @@ public:
     EvidenceDock(CaseManager& cm, QWidget* parent = nullptr);
     void refresh();
     void refreshOutliner();
+    // Outliner shows only what the training session may see (hidden clues, other students' layers).
+    void setTraining(class TrainingManager* tm) { m_training = tm; }
     void showFile(const QString& fileId);
     void setVerification(const std::vector<EvidenceVerification>& v);
     void importFiles(const QStringList& paths);
@@ -38,6 +40,7 @@ protected:
     bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
+    class TrainingManager* m_training = nullptr;
     void onFileSelected();
     void saveAnnotation();
     QIcon thumbnailFor(const EvidenceRecord& e);
