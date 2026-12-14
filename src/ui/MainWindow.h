@@ -6,6 +6,7 @@
 #include "simulation/ActorManager.h"
 #include "simulation/NavMeshRouter.h"
 #include "simulation/TimelineEngine.h"
+#include "training/TrainingManager.h"
 #include "viewport/CollisionWorld.h"
 #include "viewport/Mesh.h"
 #include "viewport/ViewportWidget.h"
@@ -23,6 +24,7 @@ namespace veritas {
 class EvidenceDock;
 class PropertiesDock;
 class TimelineDock;
+class TrainingDock;
 
 enum class Tool { Select, Calibrate, Pin, Ruler, Trajectory, SpawnActor, PlaceKeyframe, IkTarget };
 
@@ -42,6 +44,8 @@ public:
     ViewportWidget* viewport() { return m_view; }
     TimelineEngine& timeline() { return m_tl; }
     const ActorManager& actors() const { return m_am; }
+    TrainingManager& training() { return m_training; }
+    TrainingDock* trainingDock() { return m_trainingDock; }
     void generateTimeline(const QString& text);
     void setCameraMode(CameraMode m);
     void selectActor(const QString& id);
@@ -74,6 +78,7 @@ private:
     void clearSelection();
     void selectMarker(const QString& id);
     void selectMeasurement(const QString& id);
+    void updateModeBadge();
 
     void onSurfaceClicked(const Ray& ray, Qt::KeyboardModifiers mods);
     void upsertKeyframeAtPlayhead(const QString& actorId, const Vec3* pos, const QString& action,
@@ -85,6 +90,7 @@ private:
     void status(const QString& msg);
 
     CaseManager m_cm;
+    TrainingManager m_training{m_cm}; // declared after m_cm: its caseOpened slot runs first
     IPCWorkerClient m_worker;
     TimelineEngine m_tl;
     ActorManager m_am;
@@ -98,6 +104,7 @@ private:
     EvidenceDock* m_evidence = nullptr;
     PropertiesDock* m_props = nullptr;
     TimelineDock* m_timeline = nullptr;
+    TrainingDock* m_trainingDock = nullptr;
     QLabel* m_modeBadge = nullptr;
     QActionGroup* m_toolGroup = nullptr;
     QActionGroup* m_camGroup = nullptr;

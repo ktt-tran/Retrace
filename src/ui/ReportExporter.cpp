@@ -213,6 +213,13 @@ bool ReportExporter::exportPdf(const ReportData& d, const QString& path, QString
         {"Audit log", QString("%1 entries, hash chain %2").arg(d.auditEntries).arg(d.auditChainIntact ? "INTACT" : "BROKEN")},
         {"Lighting at incident", d.lightingSummary},
     });
+    if (d.caseInfo.mode == CaseMode::Training) {
+        std::vector<std::pair<QString, QString>> kv{
+            {"Timeline branch", d.hypothesisName.isEmpty() ? "Base timeline" : d.hypothesisName}};
+        if (!d.studentName.isEmpty()) kv.push_back({"Student", d.studentName});
+        else kv.push_back({"Hidden clues", QString::number(d.hiddenClues)});
+        doc.keyValues(kv);
+    }
     if (!d.caseInfo.description.isEmpty()) {
         doc.paragraph("Case narrative", 10, true);
         doc.paragraph(d.caseInfo.description);
@@ -300,6 +307,37 @@ bool ReportExporter::exportPdf(const ReportData& d, const QString& path, QString
                   "Every action on this case is recorded in an append-only, hash-chained audit log stored in the "
                   "encrypted case database.",
                   8);
+    // 8. Training assessment (instructor export)
+    if (d.caseInfo.mode == CaseMode::Training && !d.grades.empty()) {
+        doc.newPage();
+        doc.heading("8. Training Assessment");
+        std::vector<QStringList> summary;
+        for (const auto& g : d.grades)
+            summary.push_back({g.layer.ownerName, QString("%1 / %2").arg(g.total).arg(g.maximum),
+                               QString("%1%").arg(g.percent(), 0, 'f', 0)});
+        doc.table({"Student", "Points", "Score"}, {0.5, 0.25, 0.25}, summary);
+        for (const auto& g : d.grades) {
+            doc.paragraph(QString("%1 — %2 / %3 (%4%)")
+                              .arg(g.layer.ownerName).arg(g.total).arg(g.maximum).arg(g.percent(), 0, 'f', 0),
+                          10, true);
+            std::vector<QStringList> rows;
+            std::vector<QColor> colors;
+            for (const auto& l : g.lines) {
+                QString kind = l.item.kind == RubricKind::ClueFound     ? "Clue"
+                               : l.item.kind == RubricKind::Measurement ? "Measurement"
+                                                                        : "Manual";
+                rows.push_back({l.item.description, kind, l.detail, QString("%1 / %2").arg(l.awarded).arg(l.item.points)});
+                colors.push_back(l.awarded >= l.item.points ? QColor(21, 128, 61)
+                                 : l.awarded > 0            ? QColor(180, 83, 9)
+                                                            : QColor(185, 28, 28));
+            }
+            doc.table({"Criterion", "Type", "Detail", "Score"}, {0.32, 0.13, 0.4, 0.15}, rows, colors);
+        }
+        doc.paragraph("Clue and measurement criteria are scored automatically from the student's own annotation "
+                      "layer (distance to the hidden clue or to the reference endpoints within the stated tolerance). "
+                      "Manual criteria are scored by the instructor.",
+                      8);
+    }
     doc.finish();
     return true;
 }

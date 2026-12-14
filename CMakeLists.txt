@@ -63,6 +63,7 @@ add_library(veritas_engine STATIC
     src/forensics/TrajectoryTool.h    src/forensics/TrajectoryTool.cpp
     src/simulation/TimelineEngine.h   src/simulation/TimelineEngine.cpp
     src/simulation/ActorManager.h     src/simulation/ActorManager.cpp
+    src/training/TrainingManager.h    src/training/TrainingManager.cpp
     src/simulation/AnimationSystem.h  src/simulation/AnimationSystem.cpp
     src/simulation/NavMeshRouter.h    src/simulation/NavMeshRouter.cpp
 )
@@ -84,6 +85,7 @@ if(VERITAS_BUILD_APP)
         src/ui/EvidenceDock.h             src/ui/EvidenceDock.cpp
         src/ui/PropertiesDock.h           src/ui/PropertiesDock.cpp
         src/ui/TimelineDock.h             src/ui/TimelineDock.cpp
+        src/ui/TrainingDock.h             src/ui/TrainingDock.cpp
         src/ui/ReconstructionDialog.h     src/ui/ReconstructionDialog.cpp
         src/ui/ReportExporter.h           src/ui/ReportExporter.cpp
         src/ui/CaseDialogs.h              src/ui/CaseDialogs.cpp
@@ -106,7 +108,7 @@ endif()
 
 if(VERITAS_BUILD_TESTS)
     enable_testing()
-    foreach(t test_core test_forensics test_simulation)
+    foreach(t test_core test_forensics test_simulation test_training)
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE veritas_engine Qt6::Test)
         add_test(NAME ${t} COMMAND ${t})
@@ -119,7 +121,7 @@ if(VERITAS_BUILD_TESTS)
         # GUI smoke test (needs a display; on Linux CI run ctest under xvfb-run).
         add_executable(test_ui tests/test_ui.cpp
             src/viewport/ViewportWidget.cpp src/ui/MainWindow.cpp src/ui/EvidenceDock.cpp src/ui/PropertiesDock.cpp
-            src/ui/TimelineDock.cpp src/ui/ReconstructionDialog.cpp src/ui/ReportExporter.cpp src/ui/CaseDialogs.cpp)
+            src/ui/TimelineDock.cpp src/ui/TrainingDock.cpp src/ui/ReconstructionDialog.cpp src/ui/ReportExporter.cpp src/ui/CaseDialogs.cpp)
         target_link_libraries(test_ui PRIVATE veritas_engine Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Test)
         add_test(NAME test_ui COMMAND test_ui)
     endif()

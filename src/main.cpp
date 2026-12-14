@@ -3,11 +3,13 @@
 // Usage:
 //   Veritas3D                         interactive desktop application
 //   Veritas3D --demo-case <dir>       create a populated TRAINING demo case in <dir>
+//            [--training-demo] [--student <name>]
 //            [--time <sec>] [--camera orbit|top|pov] [--screenshot <png>] [--report <pdf>] [--quit]
 #include "core/Uuid.h"
 #include "forensics/MeasurementTool.h"
 #include "forensics/ScaleCalibrator.h"
 #include "ui/MainWindow.h"
+#include "ui/TrainingDock.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -94,6 +96,50 @@ static bool buildDemoCase(MainWindow& w, const QString& dir) {
     return true;
 }
 
+// Instructor setup on top of the demo case: one hidden clue, a rubric, a hypothesis branch,
+// and a graded submission from a student layer.
+static void buildTrainingDemo(MainWindow& w) {
+    auto& cm = w.caseManager();
+    auto& tm = w.training();
+    const QString cid = cm.currentCase().caseId;
+    QString casing, ruler;
+    for (const auto& m : cm.db().markers(cid))
+        if (m.notes == "Shell casing") casing = m.markerId;
+    for (const auto& m : cm.db().measurements(cid))
+        if (m.label == "R1") ruler = m.measurementId;
+    tm.setClue(casing, true, "Something small and metallic near the coffee table", 2.0);
+    RubricItem meas;
+    meas.kind = RubricKind::Measurement;
+    meas.targetId = ruler;
+    meas.points = 2;
+    meas.tolerance = 0.15;
+    meas.description = "Reproduce measurement R1 (door to blood droplets)";
+    tm.addRubricItem(meas);
+    RubricItem manual;
+    manual.kind = RubricKind::Manual;
+    manual.points = 3;
+    manual.description = "Written hypothesis consistent with the evidence";
+    const QString manualId = tm.addRubricItem(manual);
+    tm.createHypothesis("Alt: entry via window", "Student-facing alternative to test", false, {}, true);
+
+    // A student's work (as it would come back from an exported package).
+    tm.startSession(TrainingRole::Student, "Jordan Lee");
+    const QString layer = tm.activeLayerId();
+    MarkerRecord m{newId(), cid, cm.db().nextMarkerNumber(cid), {}, "Casing under table edge", {-0.32, 0.0, 0.71},
+                   Vec3{0, 1, 0}, {}, layer};
+    m.label = QString("#%1").arg(m.markerNumber, 2, 10, QChar('0'));
+    cm.saveMarker(m, true);
+    MeasurementRecord r{newId(), cid, MeasurementType::Ruler, "J-R1", {1.45, 0.0, -3.65}, {-1.1, 0.0, 1.85}, 0, 0, layer};
+    r.distanceCm = MeasurementTool::measure(r.start, r.end).distanceCm;
+    cm.saveMeasurement(r, true);
+    tm.startSession(TrainingRole::Instructor, cm.operatorName());
+    tm.setManualScore(layer, manualId, 2, "Sequence plausible; missed the second entry point");
+    w.trainingDock()->refresh();
+    w.trainingDock()->showGrade(layer);
+    w.trainingDock()->show();
+    w.trainingDock()->raise();
+}
+
 int main(int argc, char** argv) {
     QSurfaceFormat fmt;
     fmt.setVersion(3, 3);
@@ -115,7 +161,9 @@ int main(int argc, char** argv) {
     QCommandLineOption time("time", "Timeline position in seconds.", "sec");
     QCommandLineOption camera("camera", "orbit | top | pov", "mode");
     QCommandLineOption quit("quit", "Quit after automation steps.");
-    cli.addOptions({demo, shot, report, time, camera, quit});
+    QCommandLineOption trainingDemo("training-demo", "With --demo-case: add clues, a rubric and a graded student.");
+    QCommandLineOption student("student", "Preview the open case as student <name> (hidden clues not shown).", "name");
+    cli.addOptions({demo, trainingDemo, student, shot, report, time, camera, quit});
     cli.process(app);
 
     MainWindow w;
@@ -129,6 +177,11 @@ int main(int argc, char** argv) {
                            "table and struck Victim 1. Victim 1 fell.");
         waitFor([&] { return w.actors().actors().size() >= 2 && w.actors().lastKeyframeTime() > 0; }, 15000);
         if (!w.actors().actors().empty()) w.selectActor(w.actors().actors().front().actorId);
+        if (cli.isSet(trainingDemo)) buildTrainingDemo(w);
+    }
+    if (cli.isSet(student) && w.caseManager().isOpen()) {
+        w.training().startSession(TrainingRole::Student, cli.value(student));
+        w.trainingDock()->raise();
     }
     if (cli.isSet(time)) w.timeline().seek(cli.value(time).toDouble());
     if (cli.isSet(camera)) {

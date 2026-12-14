@@ -13,7 +13,7 @@
 namespace veritas {
 
 namespace {
-constexpr int kSchemaVersion = 1;
+constexpr int kSchemaVersion = 2;
 
 const char* kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS SchemaInfo (version INTEGER NOT NULL);
@@ -136,6 +136,52 @@ CREATE INDEX IF NOT EXISTS idx_kf_actor ON ActorKeyframes(actor_id, timestamp_se
 CREATE INDEX IF NOT EXISTS idx_audit_case ON AuditLog(case_id, log_id);
 )SQL";
 
+// v1 -> v2: Educational Training Mode (hidden clues, student layers, hypotheses, rubrics).
+const char* kMigrationV2 = R"SQL(
+ALTER TABLE SpatialMarkers ADD COLUMN layer_id TEXT;
+ALTER TABLE Measurements ADD COLUMN layer_id TEXT;
+ALTER TABLE ActorKeyframes ADD COLUMN hypothesis_id TEXT;
+CREATE TABLE IF NOT EXISTS AnnotationLayers (
+    layer_id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    role TEXT CHECK(role IN ('INSTRUCTOR','STUDENT')) NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS Hypotheses (
+    hypothesis_id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    is_reference INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS TrainingClues (
+    clue_id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    marker_id TEXT NOT NULL UNIQUE,
+    hint TEXT,
+    points REAL DEFAULT 1.0
+);
+CREATE TABLE IF NOT EXISTS RubricItems (
+    item_id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    kind TEXT CHECK(kind IN ('CLUE_FOUND','MEASUREMENT','MANUAL')) NOT NULL,
+    target_id TEXT,
+    tolerance REAL DEFAULT 0.3,
+    points REAL NOT NULL DEFAULT 1.0,
+    description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS RubricScores (
+    layer_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    awarded REAL NOT NULL,
+    comment TEXT,
+    PRIMARY KEY(layer_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS TrainingMeta (key TEXT PRIMARY KEY, value TEXT);
+)SQL";
+
 std::optional<double> optDouble(const QVariant& v) {
     if (v.isNull() || !v.isValid()) return std::nullopt;
     return v.toDouble();
@@ -196,8 +242,19 @@ bool DatabaseManager::initSchema() {
         sqlite3_free(err);
         return false;
     }
-    if (schemaVersion() == 0) exec("INSERT INTO SchemaInfo(version) VALUES (?)", {kSchemaVersion});
-    return true;
+    if (schemaVersion() == 0) exec("INSERT INTO SchemaInfo(version) VALUES (1)");
+    if (schemaVersion() < 2) {
+        const bool ok = transaction([&] {
+            if (sqlite3_exec(m_db, kMigrationV2, nullptr, nullptr, &err) != SQLITE_OK) {
+                m_lastError = QString::fromUtf8(err ? err : "migration v2");
+                sqlite3_free(err);
+                return false;
+            }
+            return exec("UPDATE SchemaInfo SET version=2");
+        });
+        if (!ok) return false;
+    }
+    return schemaVersion() == kSchemaVersion;
 }
 
 int DatabaseManager::schemaVersion() const {
@@ -373,13 +430,13 @@ std::optional<EvidenceRecord> DatabaseManager::evidenceById(const QString& fileI
 // ---------------- Markers ----------------
 bool DatabaseManager::upsertMarker(const MarkerRecord& m) {
     return exec("INSERT INTO SpatialMarkers(marker_id,case_id,marker_number,label,notes,pos_x,pos_y,pos_z,"
-                "normal_x,normal_y,normal_z,linked_file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+                "normal_x,normal_y,normal_z,linked_file_id,layer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(marker_id) DO UPDATE SET label=excluded.label,notes=excluded.notes,"
                 "pos_x=excluded.pos_x,pos_y=excluded.pos_y,pos_z=excluded.pos_z,normal_x=excluded.normal_x,"
                 "normal_y=excluded.normal_y,normal_z=excluded.normal_z,linked_file_id=excluded.linked_file_id",
                 {m.markerId, m.caseId, m.markerNumber, m.label, m.notes, m.pos.x, m.pos.y, m.pos.z,
                  m.normal ? QVariant(m.normal->x) : QVariant(), m.normal ? QVariant(m.normal->y) : QVariant(),
-                 m.normal ? QVariant(m.normal->z) : QVariant(), nullIfEmpty(m.linkedFileId)});
+                 m.normal ? QVariant(m.normal->z) : QVariant(), nullIfEmpty(m.linkedFileId), nullIfEmpty(m.layerId)});
 }
 
 bool DatabaseManager::deleteMarker(const QString& markerId) {
@@ -389,7 +446,7 @@ bool DatabaseManager::deleteMarker(const QString& markerId) {
 std::vector<MarkerRecord> DatabaseManager::markers(const QString& caseId) {
     std::vector<MarkerRecord> out;
     for (auto& r : query("SELECT marker_id,case_id,marker_number,label,notes,pos_x,pos_y,pos_z,normal_x,normal_y,"
-                         "normal_z,linked_file_id FROM SpatialMarkers WHERE case_id=? ORDER BY marker_number",
+                         "normal_z,linked_file_id,layer_id FROM SpatialMarkers WHERE case_id=? ORDER BY marker_number",
                          {caseId})) {
         MarkerRecord m;
         m.markerId = r[0].toString();
@@ -400,6 +457,7 @@ std::vector<MarkerRecord> DatabaseManager::markers(const QString& caseId) {
         m.pos = {r[5].toDouble(), r[6].toDouble(), r[7].toDouble()};
         if (!r[8].isNull()) m.normal = Vec3{r[8].toDouble(), r[9].toDouble(), r[10].toDouble()};
         m.linkedFileId = r[11].toString();
+        m.layerId = r[12].toString();
         out.push_back(m);
     }
     return out;
@@ -413,12 +471,13 @@ int DatabaseManager::nextMarkerNumber(const QString& caseId) {
 // ---------------- Measurements ----------------
 static QVariantList measurementParams(const MeasurementRecord& m) {
     return {m.measurementId, m.caseId, m.type == MeasurementType::Ruler ? "RULER" : "TRAJECTORY", m.label,
-            m.start.x, m.start.y, m.start.z, m.end.x, m.end.y, m.end.z, m.coneAngleDeg, m.distanceCm};
+            m.start.x, m.start.y, m.start.z, m.end.x, m.end.y, m.end.z, m.coneAngleDeg, m.distanceCm,
+            nullIfEmpty(m.layerId)};
 }
 
 bool DatabaseManager::insertMeasurement(const MeasurementRecord& m) {
     return exec("INSERT INTO Measurements(measurement_id,case_id,type,label,start_x,start_y,start_z,end_x,end_y,end_z,"
-                "cone_angle_deg,distance_cm) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "cone_angle_deg,distance_cm,layer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 measurementParams(m));
 }
 
@@ -434,7 +493,7 @@ bool DatabaseManager::deleteMeasurement(const QString& id) {
 std::vector<MeasurementRecord> DatabaseManager::measurements(const QString& caseId) {
     std::vector<MeasurementRecord> out;
     for (auto& r : query("SELECT measurement_id,case_id,type,label,start_x,start_y,start_z,end_x,end_y,end_z,"
-                         "cone_angle_deg,distance_cm FROM Measurements WHERE case_id=? ORDER BY rowid",
+                         "cone_angle_deg,distance_cm,layer_id FROM Measurements WHERE case_id=? ORDER BY rowid",
                          {caseId})) {
         MeasurementRecord m;
         m.measurementId = r[0].toString();
@@ -445,6 +504,7 @@ std::vector<MeasurementRecord> DatabaseManager::measurements(const QString& case
         m.end = {r[7].toDouble(), r[8].toDouble(), r[9].toDouble()};
         m.coneAngleDeg = r[10].toDouble();
         m.distanceCm = r[11].toDouble();
+        m.layerId = r[12].toString();
         out.push_back(m);
     }
     return out;
@@ -484,13 +544,13 @@ std::vector<ActorRecord> DatabaseManager::actors(const QString& caseId) {
 
 bool DatabaseManager::upsertKeyframe(const KeyframeRecord& k) {
     return exec("INSERT INTO ActorKeyframes(keyframe_id,actor_id,timestamp_sec,pos_x,pos_y,pos_z,yaw_deg,action_state,"
-                "ik_targets_json,notes,is_draft) VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+                "ik_targets_json,notes,is_draft,hypothesis_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(keyframe_id) DO UPDATE SET timestamp_sec=excluded.timestamp_sec,pos_x=excluded.pos_x,"
                 "pos_y=excluded.pos_y,pos_z=excluded.pos_z,yaw_deg=excluded.yaw_deg,"
                 "action_state=excluded.action_state,ik_targets_json=excluded.ik_targets_json,"
-                "notes=excluded.notes,is_draft=excluded.is_draft",
+                "notes=excluded.notes,is_draft=excluded.is_draft,hypothesis_id=excluded.hypothesis_id",
                 {k.keyframeId, k.actorId, k.timestampSec, k.pos.x, k.pos.y, k.pos.z, k.yawDeg, k.actionState,
-                 nullIfEmpty(k.ikTargetsJson), k.notes, k.draft ? 1 : 0});
+                 nullIfEmpty(k.ikTargetsJson), k.notes, k.draft ? 1 : 0, nullIfEmpty(k.hypothesisId)});
 }
 
 bool DatabaseManager::deleteKeyframe(const QString& keyframeId) {
@@ -500,7 +560,7 @@ bool DatabaseManager::deleteKeyframe(const QString& keyframeId) {
 std::vector<KeyframeRecord> DatabaseManager::keyframes(const QString& actorId) {
     std::vector<KeyframeRecord> out;
     for (auto& r : query("SELECT keyframe_id,actor_id,timestamp_sec,pos_x,pos_y,pos_z,yaw_deg,action_state,"
-                         "ik_targets_json,notes,is_draft FROM ActorKeyframes WHERE actor_id=? ORDER BY timestamp_sec",
+                         "ik_targets_json,notes,is_draft,hypothesis_id FROM ActorKeyframes WHERE actor_id=? ORDER BY timestamp_sec",
                          {actorId})) {
         KeyframeRecord k;
         k.keyframeId = r[0].toString();
@@ -512,6 +572,7 @@ std::vector<KeyframeRecord> DatabaseManager::keyframes(const QString& actorId) {
         k.ikTargetsJson = r[8].toString();
         k.notes = r[9].toString();
         k.draft = r[10].toInt() != 0;
+        k.hypothesisId = r[11].toString();
         out.push_back(k);
     }
     return out;

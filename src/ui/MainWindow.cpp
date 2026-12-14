@@ -10,6 +10,7 @@
 #include "ui/ReconstructionDialog.h"
 #include "ui/ReportExporter.h"
 #include "ui/TimelineDock.h"
+#include "ui/TrainingDock.h"
 #include "viewport/LightingSystem.h"
 #include "viewport/SceneLoader.h"
 
@@ -49,6 +50,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         m_props->refreshActorKeyframes();
     });
     connect(&m_cm, &CaseManager::sceneChanged, this, &MainWindow::loadScene);
+    connect(&m_training, &TrainingManager::changed, this, [this] {
+        if (!m_cm.isOpen()) return;
+        if (!m_selMarker.isEmpty() && m_training.role() == TrainingRole::Student && m_training.isClue(m_selMarker))
+            clearSelection();
+        reloadMarkers();
+        reloadMeasurements();
+        reloadActors();
+        m_evidence->refreshOutliner();
+        updateModeBadge();
+    });
     connect(&m_cm, &CaseManager::caseInfoChanged, this, [this] {
         updateLighting();
         setWindowTitle("Veritas 3D — " + m_cm.currentCase().title);
@@ -85,6 +96,12 @@ void MainWindow::buildUi() {
     addDockWidget(Qt::LeftDockWidgetArea, m_evidence);
     addDockWidget(Qt::RightDockWidgetArea, m_props);
     addDockWidget(Qt::BottomDockWidgetArea, m_timeline);
+    m_evidence->setTraining(&m_training);
+    m_trainingDock = new TrainingDock(m_cm, m_training, this);
+    addDockWidget(Qt::RightDockWidgetArea, m_trainingDock);
+    tabifyDockWidget(m_props, m_trainingDock);
+    m_props->raise();
+    m_trainingDock->hide();
     resizeDocks({m_evidence, m_props}, {340, 360}, Qt::Horizontal);
     resizeDocks({m_timeline}, {190}, Qt::Vertical);
     buildToolbar();
@@ -101,6 +118,8 @@ void MainWindow::buildUi() {
         m_timeline->view()->setSelection(a, k);
     });
     connect(m_evidence, &EvidenceDock::statusMessage, this, &MainWindow::status);
+    connect(m_trainingDock, &TrainingDock::statusMessage, this, &MainWindow::status);
+    connect(m_trainingDock, &TrainingDock::markerSelected, this, &MainWindow::selectMarker);
     connect(m_props, &PropertiesDock::statusMessage, this, &MainWindow::status);
     connect(m_props, &PropertiesDock::openEvidence, m_evidence, &EvidenceDock::showFile);
     connect(m_props, &PropertiesDock::lightingChanged, this, &MainWindow::updateLighting);
@@ -261,9 +280,9 @@ void MainWindow::saveCase() {
 
 void MainWindow::onCaseOpened() {
     const bool forensic = m_cm.isForensic();
-    m_modeBadge->setText(forensic ? "  🔒 FORENSIC LOCKED  " : "  🎓 TRAINING  ");
-    m_modeBadge->setStyleSheet(forensic ? "background:#7f1d1d;color:white;font-weight:bold;border-radius:4px"
-                                        : "background:#1e3a8a;color:white;font-weight:bold;border-radius:4px");
+    updateModeBadge();
+    m_trainingDock->setVisible(!forensic);
+    if (!forensic) m_trainingDock->refresh();
     for (auto* a : m_caseActions) a->setEnabled(true);
     setWindowTitle("Veritas 3D — " + m_cm.currentCase().title);
     clearSelection();
@@ -279,7 +298,20 @@ void MainWindow::onCaseOpened() {
     m_worker.start();
 }
 
+void MainWindow::updateModeBadge() {
+    if (!m_cm.isOpen()) return;
+    const bool forensic = m_cm.isForensic();
+    const bool student = !forensic && m_training.role() == TrainingRole::Student;
+    m_modeBadge->setText(forensic  ? "  🔒 FORENSIC LOCKED  "
+                         : student ? "  🎓 TRAINING · STUDENT  "
+                                   : "  🎓 TRAINING · INSTRUCTOR  ");
+    m_modeBadge->setStyleSheet(forensic  ? "background:#7f1d1d;color:white;font-weight:bold;border-radius:4px"
+                               : student ? "background:#065f46;color:white;font-weight:bold;border-radius:4px"
+                                         : "background:#1e3a8a;color:white;font-weight:bold;border-radius:4px");
+}
+
 void MainWindow::onCaseClosed() {
+    m_trainingDock->hide();
     m_modeBadge->setText("  NO CASE  ");
     m_modeBadge->setStyleSheet("background:#374151;color:white;border-radius:4px");
     for (auto* a : m_caseActions) a->setEnabled(false);
@@ -415,14 +447,14 @@ void MainWindow::applySceneScale() {
 // ---------------------------------------------------------------- entities
 
 void MainWindow::reloadMarkers() {
-    m_markers = m_cm.isOpen() ? m_cm.db().markers(m_cm.currentCase().caseId) : std::vector<MarkerRecord>{};
+    m_markers = m_cm.isOpen() ? m_training.visibleMarkers() : std::vector<MarkerRecord>{};
     m_view->setMarkers(m_markers, m_selMarker);
 }
 
 void MainWindow::reloadMeasurements() {
     std::vector<MeasurementVisual> vis;
     if (m_cm.isOpen())
-        for (const auto& m : m_cm.db().measurements(m_cm.currentCase().caseId)) {
+        for (const auto& m : m_training.visibleMeasurements()) {
             MeasurementVisual v{m, std::nullopt, m.measurementId == m_selMeasurement};
             if (m.type == MeasurementType::Trajectory) v.trajectory = TrajectoryTool::analyze(m.start, m.end, m.coneAngleDeg, &m_world);
             vis.push_back(std::move(v));
@@ -437,7 +469,7 @@ void MainWindow::reloadActors() {
     if (!m_cm.isOpen()) return;
     auto actors = m_cm.db().actors(m_cm.currentCase().caseId);
     m_am.setActors(actors);
-    for (const auto& a : actors) m_am.setKeyframes(a.actorId, m_cm.db().keyframes(a.actorId));
+    for (const auto& a : actors) m_am.setKeyframes(a.actorId, m_training.visibleKeyframes(a.actorId));
     const double last = m_am.lastKeyframeTime();
     if (last + 2.0 > m_tl.duration()) m_tl.setDuration(std::ceil(last + 5.0));
     updateActorVisuals();
@@ -499,6 +531,7 @@ void MainWindow::clearSelection() {
     m_selKeyframe.clear();
     m_view->setMarkers(m_markers, {});
     m_timeline->view()->setSelection({}, {});
+    m_trainingDock->setSelection({}, {});
     reloadMeasurements();
     updateActorVisuals();
 }
@@ -508,12 +541,14 @@ void MainWindow::selectMarker(const QString& id) {
     m_selMarker = id;
     m_view->setMarkers(m_markers, id);
     m_props->showMarker(id);
+    m_trainingDock->setSelection(id, {});
 }
 
 void MainWindow::selectMeasurement(const QString& id) {
     clearSelection();
     m_selMeasurement = id;
     reloadMeasurements();
+    m_trainingDock->setSelection({}, id);
 }
 
 void MainWindow::selectActor(const QString& id) {
@@ -619,7 +654,7 @@ void MainWindow::onSurfaceClicked(const Ray& ray, Qt::KeyboardModifiers) {
             }
         }
         if (!bestActor.isEmpty()) return selectActor(bestActor);
-        for (const auto& m : m_cm.db().measurements(cid))
+        for (const auto& m : m_training.visibleMeasurements())
             for (const Vec3& p : {m.start, m.end}) {
                 const double t = dot(p - ray.origin, ray.dir);
                 if (t > 0 && length(ray.origin + ray.dir * t - p) < 0.06) return selectMeasurement(m.measurementId);
@@ -642,6 +677,7 @@ void MainWindow::onSurfaceClicked(const Ray& ray, Qt::KeyboardModifiers) {
         m.label = EvidencePinTool::placardLabel(m.markerNumber);
         m.pos = hit->point;
         m.normal = hit->normal;
+        m.layerId = m_training.activeLayerId();
         m_cm.saveMarker(m, true);
         selectMarker(m.markerId);
         status(QString("Placed placard %1 at (%2, %3, %4)").arg(m.label).arg(m.pos.x, 0, 'f', 3).arg(m.pos.y, 0, 'f', 3).arg(m.pos.z, 0, 'f', 3));
@@ -680,6 +716,7 @@ void MainWindow::onSurfaceClicked(const Ray& ray, Qt::KeyboardModifiers) {
             m.end = b;
             m.coneAngleDeg = m.type == MeasurementType::Trajectory ? 2.5 : 0.0;
             m.distanceCm = MeasurementTool::measure(a, b).distanceCm;
+            m.layerId = m_training.activeLayerId();
             const int n = int(m_cm.db().measurements(cid).size()) + 1;
             m.label = (m.type == MeasurementType::Ruler ? "R" : "T") + QString::number(n);
             m_cm.saveMeasurement(m, true);
@@ -697,7 +734,8 @@ void MainWindow::onSurfaceClicked(const Ray& ray, Qt::KeyboardModifiers) {
         if (dlg.exec() != QDialog::Accepted) break;
         ActorRecord a{newId(), cid, dlg.name(), dlg.role(), dlg.heightCm(), ActorManager::defaultColorForRole(dlg.role())};
         m_cm.saveActor(a, true);
-        KeyframeRecord k{newId(), a.actorId, m_tl.time(), hit->point, 0.0, "IDLE", {}, {}, false};
+        KeyframeRecord k{newId(), a.actorId, m_tl.time(), hit->point, 0.0, "IDLE", {}, {}, false,
+                         m_training.activeHypothesisId()};
         m_cm.saveKeyframe(k, true);
         selectActor(a.actorId);
         setTool(Tool::Select);
@@ -738,6 +776,7 @@ void MainWindow::upsertKeyframeAtPlayhead(const QString& actorId, const Vec3* po
         k.pos = pose ? pose->position : Vec3{};
         k.yawDeg = pose ? pose->yawDeg : 0;
         k.actionState = pose ? pose->action : "IDLE";
+        k.hypothesisId = m_training.activeHypothesisId();
     }
     if (pos) {
         const Vec3 from = pose ? pose->position : *pos;
@@ -818,7 +857,8 @@ void MainWindow::generateTimeline(const QString& text) {
                           if (m_nav.ready()) pos = m_nav.nearestWalkablePoint(pos); // stand beside furniture, on the floor
                           KeyframeRecord k{newId(), it->second, o.value("timestamp_sec").toDouble(), pos,
                                            o.value("yaw_deg").toDouble(0.0), o.value("action_state").toString("IDLE"),
-                                           {}, "Narrative: " + o.value("source_text").toString(), true};
+                                           {}, "Narrative: " + o.value("source_text").toString(), true,
+                                           m_training.activeHypothesisId()};
                           m_cm.saveKeyframe(k, true);
                           ++n;
                       }
@@ -862,7 +902,18 @@ bool MainWindow::exportReport(const QString& path) {
         d.evidenceStatus.push_back(st);
     }
     d.markers = m_markers;
-    d.measurements = m_cm.db().measurements(d.caseInfo.caseId);
+    d.measurements = m_training.visibleMeasurements();
+    if (!m_cm.isForensic()) {
+        for (const auto& h : m_training.hypotheses())
+            if (h.hypothesisId == m_training.activeHypothesisId()) d.hypothesisName = h.name;
+        if (m_training.role() == TrainingRole::Instructor) {
+            for (const auto& l : m_training.layers())
+                if (l.role == TrainingRole::Student) d.grades.push_back(m_training.grade(l.layerId));
+            d.hiddenClues = int(m_training.clues().size());
+        } else if (auto l = m_training.layer(m_training.activeLayerId())) {
+            d.studentName = l->ownerName;
+        }
+    }
     d.actors = m_am.actors();
     for (const auto& a : d.actors)
         for (const auto& k : m_am.keyframes(a.actorId))

@@ -62,6 +62,7 @@ struct MarkerRecord {
     Vec3 pos;
     std::optional<Vec3> normal;
     QString linkedFileId; // empty = none
+    QString layerId;      // empty = base (instructor/investigator) layer; else a student annotation layer
 };
 
 enum class MeasurementType { Ruler, Trajectory };
@@ -74,6 +75,7 @@ struct MeasurementRecord {
     Vec3 end;
     double coneAngleDeg = 0.0;
     double distanceCm = 0.0;
+    QString layerId; // empty = base layer
 };
 
 enum class ActorRole { Suspect, Victim, Witness, Officer };
@@ -111,6 +113,7 @@ struct KeyframeRecord {
     QString ikTargetsJson;
     QString notes;
     bool draft = false; // inserted by narrative parser, awaiting investigator review
+    QString hypothesisId; // empty = shared base timeline; else belongs to one hypothesis branch
 };
 
 struct SceneAssetRecord {

@@ -1,4 +1,5 @@
 #include "ui/EvidenceDock.h"
+#include "training/TrainingManager.h"
 
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -252,13 +253,13 @@ void EvidenceDock::refreshOutliner() {
     if (m_cm.isOpen()) {
         const QString cid = m_cm.currentCase().caseId;
         auto* markers = new QTreeWidgetItem(m_tree, {"Spatial Markers"});
-        for (const auto& m : m_cm.db().markers(cid)) {
+        for (const auto& m : m_training ? m_training->visibleMarkers() : m_cm.db().markers(cid)) {
             auto* it = new QTreeWidgetItem(markers, {m.label, m.notes.left(40)});
             it->setData(0, Qt::UserRole, "marker");
             it->setData(0, Qt::UserRole + 1, m.markerId);
         }
         auto* meas = new QTreeWidgetItem(m_tree, {"Measurements"});
-        for (const auto& m : m_cm.db().measurements(cid)) {
+        for (const auto& m : m_training ? m_training->visibleMeasurements() : m_cm.db().measurements(cid)) {
             auto* it = new QTreeWidgetItem(
                 meas, {m.label.isEmpty() ? (m.type == MeasurementType::Ruler ? "Ruler" : "Trajectory") : m.label,
                        QString("%1 cm").arg(m.distanceCm, 0, 'f', 1) +
@@ -274,7 +275,7 @@ void EvidenceDock::refreshOutliner() {
             QPixmap sw(10, 10);
             sw.fill(QColor(a.colorHex));
             it->setIcon(0, QIcon(sw));
-            for (const auto& k : m_cm.db().keyframes(a.actorId)) {
+            for (const auto& k : m_training ? m_training->visibleKeyframes(a.actorId) : m_cm.db().keyframes(a.actorId)) {
                 auto* kf = new QTreeWidgetItem(it, {QString("%1s %2").arg(k.timestampSec, 0, 'f', 1).arg(k.actionState),
                                                     k.draft ? "DRAFT" : ""});
                 kf->setData(0, Qt::UserRole, "keyframe");

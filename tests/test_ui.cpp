@@ -1,5 +1,6 @@
 // GUI smoke test: needs a display (run under xvfb-run on CI/Linux).
 #include "ui/MainWindow.h"
+#include "ui/TrainingDock.h"
 
 #include <QAction>
 #include <QSurfaceFormat>
@@ -54,6 +55,42 @@ private slots:
         trigger(w, "Select");
         clickWorld(w, {1, 0.12, 1});
         QTRY_VERIFY(w.exportReport(tmp.filePath("r.pdf")));
+        QCOMPARE(cm.db().verifyAuditChain(cid), qint64(-1));
+    }
+
+    void trainingStudentLayer() {
+        QTemporaryDir tmp;
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.createCaseAt(tmp.path(), "UI Training", CaseMode::Training, "passphrase1", "Prof"));
+        QVERIFY(w.trainingDock()->isVisibleTo(&w));
+        w.setCameraMode(CameraMode::TopDownOrtho);
+        QTest::qWait(100);
+        auto& cm = w.caseManager();
+        auto& tm = w.training();
+        const QString cid = cm.currentCase().caseId;
+        trigger(w, "Pin Evidence");
+        clickWorld(w, {1, 0, 1});
+        QTRY_COMPARE(cm.db().markers(cid).size(), size_t(1));
+        const QString clue = cm.db().markers(cid)[0].markerId;
+        QVERIFY(cm.db().markers(cid)[0].layerId.isEmpty());
+        QVERIFY(tm.setClue(clue, true, "hint", 1));
+
+        QVERIFY(tm.startSession(TrainingRole::Student, "Ana"));
+        QVERIFY(tm.visibleMarkers().empty());
+        trigger(w, "Pin Evidence");
+        clickWorld(w, {1.1, 0, 1});
+        QTRY_COMPARE(cm.db().markers(cid).size(), size_t(2));
+        for (const auto& m : cm.db().markers(cid))
+            if (m.markerId != clue) QCOMPARE(m.layerId, tm.activeLayerId());
+        trigger(w, "Select");
+        const QString layer = tm.activeLayerId();
+        QVERIFY(tm.startSession(TrainingRole::Instructor, "Prof"));
+        w.trainingDock()->showGrade(layer);
+        QCOMPARE(tm.inspectedLayerId(), layer);
+        QCOMPARE(tm.grade(layer).total, 1.0);
+        QVERIFY(w.exportReport(tmp.filePath("t.pdf")));
         QCOMPARE(cm.db().verifyAuditChain(cid), qint64(-1));
     }
 };
