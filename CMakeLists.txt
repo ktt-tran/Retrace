@@ -92,6 +92,7 @@ if(VERITAS_BUILD_APP)
     install(TARGETS Veritas3D RUNTIME DESTINATION .)
     install(DIRECTORY worker/ DESTINATION worker PATTERN "__pycache__" EXCLUDE PATTERN "tests" EXCLUDE)
     if(WIN32)
+        install(FILES $<TARGET_RUNTIME_DLLS:Veritas3D> DESTINATION .)
         # Bundle Qt DLLs/plugins into the install tree: cmake --install build --prefix dist
         find_program(WINDEPLOYQT windeployqt HINTS ${Qt6_DIR}/../../../bin ${Qt6_DIR}/../../../tools/Qt6/bin)
         if(WINDEPLOYQT)
